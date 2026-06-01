@@ -1,5 +1,6 @@
 import os
 import asyncio
+import logging
 import regex as re
 
 from dotenv import load_dotenv
@@ -7,14 +8,24 @@ from aiogram import Bot, Dispatcher, F
 from aiogram.types import Message
 from aiogram.filters import CommandStart
 from aiogram.client.default import DefaultBotProperties
+from aiogram.client.session.aiohttp import AiohttpSession
 
 load_dotenv()
 
 BOT_TOKEN = os.getenv("BOT_TOKEN")
 BAN_USER = os.getenv("BAN_USER", "false").lower() == "true"
+PROXY_URL = os.getenv("PROXY_URL", "http://185.218.3.221:3128")
+
+logging.basicConfig(level=logging.INFO)
+
+if not BOT_TOKEN:
+    raise RuntimeError("Не найден BOT_TOKEN в .env")
+
+session = AiohttpSession(proxy=PROXY_URL)
 
 bot = Bot(
     token=BOT_TOKEN,
+    session=session,
     default=DefaultBotProperties(parse_mode="HTML")
 )
 
@@ -27,7 +38,7 @@ def clean_text(text: str) -> str:
 
     text = text.strip()
 
-    # Убираем пробелы, переносы и невидимые символы
+    # убираем пробелы, переносы и невидимые символы
     text = re.sub(r"[\s\u200b\u200c\u200d\ufe0f]", "", text)
 
     return text
@@ -35,12 +46,13 @@ def clean_text(text: str) -> str:
 
 def count_symbols(text: str) -> int:
     """
-    Считает видимые символы и эмодзи.
+    Считает видимые символы и эмодзи-кластеры.
     Например:
     😄 = 1
     ❤️ = 1
     ❤️‍🔥 = 1
     + = 1
+    . = 1
     Пр = 2
     """
     text = clean_text(text)
@@ -58,7 +70,6 @@ def has_only_one_custom_emoji(message: Message) -> bool:
     Они приходят как entity type custom_emoji.
     """
     text = message.text or message.caption or ""
-
     entities = message.entities or message.caption_entities or []
 
     if not entities:
@@ -79,11 +90,11 @@ def has_only_one_custom_emoji(message: Message) -> bool:
 def is_one_symbol_spam(message: Message) -> bool:
     text = message.text or message.caption or ""
 
-    # обычный 1 символ или обычный эмодзи
+    # обычный один символ или обычный эмодзи
     if count_symbols(text) == 1:
         return True
 
-    # премиум эмодзи
+    # один премиум-эмодзи
     if has_only_one_custom_emoji(message):
         return True
 
@@ -101,24 +112,39 @@ async def start(message: Message):
 
 @dp.message(F.chat.type.in_({"group", "supergroup"}))
 async def anti_spam(message: Message):
+    if not message.from_user:
+        return
+
+    if message.from_user.is_bot:
+        return
+
     if is_one_symbol_spam(message):
         try:
             await message.delete()
-            print(f"Удалено сообщение от {message.from_user.id}")
 
-            if BAN_USER and message.from_user:
+            logging.info(
+                f"Удалено сообщение от {message.from_user.id} "
+                f"в чате {message.chat.id}"
+            )
+
+            if BAN_USER:
                 await bot.ban_chat_member(
                     chat_id=message.chat.id,
                     user_id=message.from_user.id
                 )
-                print(f"Пользователь {message.from_user.id} забанен")
+
+                logging.info(
+                    f"Пользователь {message.from_user.id} забанен "
+                    f"в чате {message.chat.id}"
+                )
 
         except Exception as e:
-            print(f"Ошибка удаления/бана: {e}")
+            logging.error(f"Ошибка удаления/бана: {e}")
 
 
 async def main():
-    print("Антиспам-бот запущен...")
+    logging.info("Антиспам-бот запущен...")
+    logging.info(f"Прокси: {PROXY_URL}")
     await dp.start_polling(bot)
 
 
