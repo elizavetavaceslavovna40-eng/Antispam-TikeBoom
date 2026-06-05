@@ -32,14 +32,26 @@ bot = Bot(
 dp = Dispatcher()
 
 
+# Символы, которые часто прилетают как скрытые/служебные
+INVISIBLE_RE = r"[\s\u00a0\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff]"
+
+
+# Эмодзи, которые Telegram часто отправляет как большие анимированные emoji / dice
+DICE_EMOJIS = {
+    "🎲", "🎯", "🏀", "⚽", "🎳", "🎰",
+    "❤️", "❤", "🔥", "❤️‍🔥", "❤‍🔥",
+    "👍", "👎", "👏", "😍", "🥰", "😘",
+}
+
+
 def clean_text(text: str) -> str:
     if not text:
         return ""
 
     text = text.strip()
 
-    # убираем пробелы, переносы и невидимые символы
-    text = re.sub(r"[\s\u200b\u200c\u200d\ufe0f]", "", text)
+    # убираем пробелы, переносы, variation selector и невидимые символы
+    text = re.sub(INVISIBLE_RE, "", text)
 
     return text
 
@@ -87,19 +99,58 @@ def has_only_one_custom_emoji(message: Message) -> bool:
     return count_symbols(text) == 1
 
 
+def has_only_one_emoji_entity(message: Message) -> bool:
+    """
+    Дополнительная проверка для сообщений, где Telegram отдаёт эмодзи как entity.
+    """
+    text = message.text or message.caption or ""
+    entities = message.entities or message.caption_entities or []
+
+    if not text or not entities:
+        return False
+
+    # Если видимый текст = 1 символ/эмодзи-кластер и есть entity — удаляем
+    return count_symbols(text) == 1
+
+
+def is_big_telegram_emoji(message: Message) -> bool:
+    """
+    Ловит большие анимированные emoji Telegram.
+    Некоторые из них приходят как message.dice.
+    """
+    if not message.dice:
+        return False
+
+    emoji = message.dice.emoji
+
+    if emoji in DICE_EMOJIS:
+        return True
+
+    # На всякий случай: если dice вообще пришёл — считаем это одиночным emoji-спамом
+    return True
+
+
 def is_one_symbol_spam(message: Message) -> bool:
     text = message.text or message.caption or ""
 
-    # обычный один символ или обычный эмодзи
-    if count_symbols(text) == 1:
+    # большие анимированные эмодзи Telegram
+    if is_big_telegram_emoji(message):
+        return True
+
+    # один стикер
+    if message.sticker:
         return True
 
     # один премиум-эмодзи
     if has_only_one_custom_emoji(message):
         return True
 
-    # один стикер
-    if message.sticker:
+    # entity с одним видимым символом
+    if has_only_one_emoji_entity(message):
+        return True
+
+    # обычный один символ или обычный эмодзи
+    if count_symbols(text) == 1:
         return True
 
     return False
@@ -117,6 +168,13 @@ async def anti_spam(message: Message):
 
     if message.from_user.is_bot:
         return
+
+    # Логи нужны, чтобы увидеть, как Telegram присылает сложные эмодзи
+    logging.info(f"TEXT={repr(message.text)}")
+    logging.info(f"CAPTION={repr(message.caption)}")
+    logging.info(f"DICE={message.dice}")
+    logging.info(f"STICKER={message.sticker}")
+    logging.info(f"ENTITIES={message.entities or message.caption_entities}")
 
     if is_one_symbol_spam(message):
         try:
