@@ -14,7 +14,7 @@ load_dotenv()
 
 BOT_TOKEN = os.getenv("BOT_TOKEN")
 BAN_USER = os.getenv("BAN_USER", "false").lower() == "true"
-PROXY_URL = os.getenv("PROXY_URL", "http://185.218.3.221:3128")
+PROXY_URL = os.getenv("PROXY_URL", "http://92.60.75.230:3128")
 
 logging.basicConfig(level=logging.INFO)
 
